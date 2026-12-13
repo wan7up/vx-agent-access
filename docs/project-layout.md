@@ -3,6 +3,8 @@
 ```text
 vx-agent-access/
   README.md                   架构、设备条件与流程入口
+  SKILL.md                    Agent 部署、迁移、排障与验收指南
+  agents/openai.yaml          Codex 技能展示信息与默认提问
   VERSION                     公开源码基线
   components/                 小智 Bridge 与共用音频模块
   services/ scripts/ deploy/   文字、桌面与通话辅助程序

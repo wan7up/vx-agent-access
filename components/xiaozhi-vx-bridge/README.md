@@ -59,7 +59,9 @@ Only one backend's incoming observer should be active.
 The existing `WECHAT_PULSE_BRIDGE_DIR` points to the shared module's directory;
 it is retained for compatibility with the installed unit.
 
-`/opt/xiaozhi-vx-bridge/select_voice_backend.py xiaozhi` selects the new
+For a fresh Xiaozhi-only deployment, follow the [new installation path](../../docs/voice-deployment.md#新装与旧版切换).
+The switcher requires legacy units and a private Codex opening configuration.
+Only on a dual-backend host, `/opt/xiaozhi-vx-bridge/select_voice_backend.py xiaozhi` selects the new
 backend and its incoming observer; `codex` selects the old backend and starts
 its original services. It refuses to switch during an active call. Neither
 command restarts the text worker. See the

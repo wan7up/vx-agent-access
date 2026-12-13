@@ -1,5 +1,13 @@
 # 版本记录
 
+## v2.1.0 · 2026-12-13
+
+**新增 [VX Agent 接入 Skill](SKILL.md)**，可直接把仓库地址和 [README 提示词](README.md#交给你的-agent) 发给自己的 Agent。按实际环境选择只读评估、文字部署、可选小智通话、旧版迁移或故障排查。
+
+- 明确扫码、设备绑定、真实收发、自动接听授权和回退边界。提供 Codex 的技能展示信息，也可把 Markdown 当作普通部署指南阅读。
+- 区分[小智全新安装与双后端切换](docs/voice-deployment.md#新装与旧版切换)。保留[同机 OpenWrt 网络案例](docs/host-routing.md)作为可选技术记录。
+- 本次只更新 Skill 和文档，不改运行代码。原 v2.0.0 用户无需重启或重新部署。
+
 ## v2.0.0 · 2026-12-13
 
 **自建文字服务替代 OpenClaw，语音继续使用小智。** 新用户从[文字部署](docs/basic-deployment.md)开始。已有 OpenClaw 渠道仍可按[旧版说明](docs/openclaw-legacy.md)运行，不要同时启用两个发送端。

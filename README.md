@@ -2,7 +2,19 @@
 
 让 **VX 个人号** 在 Linux 桌面上回复私聊、参与群聊，也可以通过小智接听和发起语音通话。
 
-**v2.0.0：自建轻量文字服务替代 OpenClaw。** 一台常开的 Linux 主机就能承担渠道、记忆和通话控制。文字后端可选提供兼容 Chat Completions 接口的模型或 Agent；其他协议需要适配。语音独立运行。
+**v2.1.0：部署 Skill + 参考实现 + 技术档案。** 文字使用独立轻量服务，不需要 OpenClaw。提供兼容 Chat Completions 接口的模型或 Agent 可以直接接入；其他协议需要适配。
+
+## 交给你的 Agent
+
+把下面这段话发给能读取 GitHub 的 Agent，无需先安装 Skill：
+
+> 请阅读 https://github.com/wan7up/vx-agent-access 根目录的 SKILL.md，参考同一版本的源码和文档，帮我在常开的 Linux 设备上接入 VX 个人号。先只读评估设备、现有服务和网络，给出改动范围及回退方案，等我确认再部署。先验收私聊和群内 @，再按需接入小智语音。需要扫码、绑定或真实通话时请让我配合。
+
+只想做文字，可以加一句“只做文字，不装语音”。已有部署可以改为“只排查当前问题，不重装”。若 Agent 不能访问 GitHub，下载仓库并让它打开本地 [SKILL.md](SKILL.md)。没有目标机权限时，它只能根据你提供的信息出方案。
+
+支持本地 Skill 的工具可按其约定加载整个 `vx-agent-access/` 目录，保留文档、源码和模板的相对路径。支持显式调用时可使用 `$vx-agent-access`。不要在聊天中粘贴密钥或登录数据。
+
+## 自己搭建
 
 [从零配置文字](docs/basic-deployment.md) · [接入小智通话](docs/voice-deployment.md) · [从 OpenClaw 迁移](docs/basic-deployment.md#迁移与回退) · [版本变化](CHANGELOG.md)
 

@@ -50,18 +50,36 @@ vx 群/私聊来电或文字指令拨号
    音频设备、Python 路径及设备身份路径。
 5. 按 Bridge 和来电观察器 service 样例修改本机路径、用户与权限，
    确认挂断清理的 `ExecStopPost` 同步安装。
-6. 手动完成真实通话和多轮双向音频，再选择 `xiaozhi` 后端并启用来电观察器。
+6. 手动完成真实通话和多轮双向音频，再按下方说明选择 `xiaozhi` 后端。仅在用户明确允许自动接听时启用来电观察器。
    如需主动拨号，配置文字服务的群和成员映射，不向模型授予命令执行权限。
 7. 验证私聊来电、群来电、挂断、连续两通以及服务重启后的恢复。
 
 当前来电不能可靠识别群 ID；所有来电映射到配置的默认渠道，只有在
 专用账号和可信联系人范围内才应启用自动接听。文字白名单不等于来电白名单。
 
+## 新装与旧版切换
+
+**仅安装小智**：不要运行 `select_voice_backend.py xiaozhi`。它是双后端迁移工具，
+要求已有 Codex 来电配置和旧单元，切换时还会启动来电监听。新装直接在宿主机
+`/etc/xiaozhi-vx-bridge.backend` 写入单独一行 `xiaozhi`，检查监听和外拨进程的
+`WECHAT_VOICE_BACKEND` 或 `WECHAT_VOICE_BACKEND_FILE` 是否覆盖了该选择。
+缺少选择文件且没有环境变量指定时，旧控制脚本会回落到 `codex`。
+只需文字外拨时，保持来电监听关闭。
+
+**需要自动接听**：按模板路径将 [来电监听](../services/agent-wechat-incoming-call.py)
+安装为可执行文件 `/usr/local/bin/agent-wechat-incoming-call.py`，并将
+[探针](../services/agent-wechat-incoming-call-probe.py) 放在
+`/usr/local/share/agent-wechat/incoming-call-probe.py`。确认单元的 `ReadWritePaths`
+所列目录存在，包括沿用旧名称的 `/var/lib/wechat-gpt-voice-bridge`。
 来电监听仍沿用 `/etc/openclaw-wechat-channel.env` 这个文件名，不需要安装 OpenClaw。
-配置 `WECHAT_INCOMING_VOICE_CHAT_ID`、确认 `/etc/xiaozhi-vx-bridge.backend` 为 `xiaozhi`，
+设置 `WECHAT_INCOMING_VOICE_CHAT_ID` 为以 `@chatroom` 结尾的默认渠道 ID，
 并为监听单元安装 [零额外等待配置](../components/xiaozhi-vx-bridge/deploy/z-xiaozhi-no-opening.conf)。
 在单独的主机上按需通过 systemd drop-in 添加网络依赖，公开模板不要求特定路由服务。
 旧模板为何依赖 `hermes-openwrt-route.service`、如何恢复原依赖及其重启影响，见[同机 OpenWrt 出口](host-routing.md)。
+
+**已有两个后端**：确认没有进行中的通话，备份已有单元与配置，先审查
+[切换脚本](../components/xiaozhi-vx-bridge/deploy/select_voice_backend.py)
+的前置条件、会停用的单元及恢复方式。不要为了使用该脚本而补装旧后端。
 
 小智侧语言、角色和音色在后台配置；本地 Bridge 不继承文字服务的
 记忆，也不需要 GPT/Codex 登录。云服务的收费、配额和可用性以其当时规则为准。

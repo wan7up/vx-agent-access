@@ -1,0 +1,4 @@
+interface:
+  display_name: "VX Agent 接入"
+  short_description: "评估、部署和排查 Linux 桌面端 VX 个人号文字回复与小智语音通话"
+  default_prompt: "使用 $vx-agent-access 先只读检查我的 Linux 部署环境，提出适合这台设备的文字和可选语音接入方案，等我确认再实施。"
