@@ -61,6 +61,7 @@ vx 群/私聊来电或文字指令拨号
 配置 `WECHAT_INCOMING_VOICE_CHAT_ID`、确认 `/etc/xiaozhi-vx-bridge.backend` 为 `xiaozhi`，
 并为监听单元安装 [零额外等待配置](../components/xiaozhi-vx-bridge/deploy/z-xiaozhi-no-opening.conf)。
 在单独的主机上按需通过 systemd drop-in 添加网络依赖，公开模板不要求特定路由服务。
+旧模板为何依赖 `hermes-openwrt-route.service`、如何恢复原依赖及其重启影响，见[同机 OpenWrt 出口](host-routing.md)。
 
 小智侧语言、角色和音色在后台配置；本地 Bridge 不继承文字服务的
 记忆，也不需要 GPT/Codex 登录。云服务的收费、配额和可用性以其当时规则为准。

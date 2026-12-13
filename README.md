@@ -91,6 +91,7 @@ cd vx-agent-access
 | 入口 | 内容 |
 | --- | --- |
 | [设备与网络](docs/device-and-network.md) | 主机、账号、代理、端口和联网条件 |
+| [同机 OpenWrt 出口](docs/host-routing.md) | macvlan shim 原理、默认路由、DNS 例外与小智服务依赖（可选） |
 | [基础文字部署](docs/basic-deployment.md) | VX 容器、自建服务、后端接口、记忆与收发验证 |
 | [小智语音接入](docs/voice-deployment.md) | 虚拟设备、音频桥接、来电/拨号和验收顺序 |
 | [系统原理](docs/how-it-works.md) | 数据库、桌面自动化、Agent 与两种语音后端的职责 |
