@@ -1,0 +1,37 @@
+--- a/a11y-dump.real
++++ b/a11y-dump.real
+@@ -24,6 +24,16 @@
+     sys.exit(1)
+ 
+ 
++def is_web_helper(node, depth):
++    # Ignore only the separate web renderer, never a Qt chat/call window.
++    if depth != 1:
++        return False
++    try:
++        with open(f"/proc/{node.get_process_id()}/comm") as comm:
++            return comm.read().strip() == "WeChatAppEx"
++    except Exception:
++        return False
++
+ def get_bounds(node):
+     """Get element bounds in screen coordinates."""
+     try:
+@@ -117,6 +127,8 @@
+         if depth > max_depth or not node:
+             return None
++        if is_web_helper(node, depth):
++            return None
+         try:
+             role = node.get_role_name().replace(" ", "-")
+             name = node.get_name() or ""
+             bounds = get_bounds(node)
+@@ -185,6 +197,8 @@
+         if depth > max_depth or not node:
+             return
++        if is_web_helper(node, depth):
++            return
+         try:
+             role = node.get_role_name().replace(" ", "-")
+             name = node.get_name() or ""
+             bounds = get_bounds(node)

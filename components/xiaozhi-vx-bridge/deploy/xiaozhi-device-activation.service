@@ -1,8 +1,7 @@
 [Unit]
 Description=Xiaozhi virtual device activation for vx voice bridge
-After=network-online.target hermes-openwrt-route.service
+After=network-online.target
 Wants=network-online.target
-Requires=hermes-openwrt-route.service
 
 [Service]
 Type=simple

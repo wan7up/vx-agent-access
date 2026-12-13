@@ -1,6 +1,7 @@
 # Runtime Customizations
 
-This project is intentionally narrow: it uses `agent-wechat` as the VX Desktop/API layer and adds OpenClaw channel behavior around it.
+This page describes the legacy OpenClaw deployment, not the v2 default.
+For the standalone text worker see [basic deployment](basic-deployment.md).
 
 ## Keep
 

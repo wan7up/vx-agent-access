@@ -18,8 +18,10 @@ LOCK_FILE = Path(
         "/tmp/agent-wechat-a11y-probe.lock",
     )
 )
+# A populated desktop can take 5-6 seconds on ARM. Keep a finite budget
+# without cutting off successful observations at the old five-second limit.
 TIMEOUT_SECONDS = float(
-    os.environ.get("AGENT_WECHAT_A11Y_PROBE_TIMEOUT_SECONDS", "5")
+    os.environ.get("AGENT_WECHAT_A11Y_PROBE_TIMEOUT_SECONDS", "12")
 )
 LOCK_TIMEOUT_SECONDS = float(
     os.environ.get("AGENT_WECHAT_A11Y_LOCK_TIMEOUT_SECONDS", "3")

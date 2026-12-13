@@ -70,10 +70,25 @@ class GroupDetectionTests(unittest.TestCase):
         tree = SELECTED_FRIEND_GROUP.replace(" [SELECTED]", "")
         self.assertIsNone(self.module.current_chat_from_tree(tree))
 
+    def test_production_requires_editor_and_title(self):
+        self.module.HEADMAO_CONFIG = "local"
+        tree = SELECTED_TEST_GROUP + '- label "Alpha Group"  @(1,1 1x1)\n'
+        self.assertIsNone(self.module.current_chat_from_tree(tree))
+        tree += '- text "Alpha Group" [EDITABLE,FOCUSED] @(1,1 1x1)\n'
+        self.assertEqual(self.module.current_chat_from_tree(tree)["chatId"], "10000000001@chatroom")
+        self.assertIsNone(self.module.current_chat_from_tree(tree.replace("EDITABLE", "DISABLED")))
+        self.assertTrue(self.module.has_state('- check-box "Name" [CHECKED,FOCUSED]', "CHECKED"))
+        self.assertFalse(self.module.has_state('- check-box "Name" [UNCHECKED]', "CHECKED"))
+
+    def test_alias_collision_refuses_dial(self):
+        self.module.MEMBERS["Operator Member"].append("expert")
+        with self.assertRaises(ValueError):
+            self.module.resolve_member("expert")
+
     def test_open_expected_chat_retries_wrong_selection(self):
         trees = iter((SELECTED_TEST_GROUP, SELECTED_FRIEND_GROUP))
         with (
-            mock.patch.object(self.module, "api_post_json", return_value={"status": 200, "body": "{}"}),
+            mock.patch.object(self.module, "api_post_json", return_value={"status": 200, "body": '{"ok":true,"username":"10000000002@chatroom"}'}),
             mock.patch.object(self.module, "dump_tree", side_effect=lambda _container: next(trees)),
             mock.patch.object(self.module.time, "sleep"),
         ):
@@ -169,7 +184,8 @@ class GptVoiceControlFlowTests(unittest.TestCase):
         stopped = []
         clicks = []
         events = []
-        dump_values = iter(dumps or (ADD_MEMBERS, ADD_MEMBERS, VOICE_CALL))
+        checked = ADD_MEMBERS.replace('Member"  @', 'Member" [CHECKED] @')
+        dump_values = iter(dumps or (ADD_MEMBERS, checked, VOICE_CALL))
         patches = (
             mock.patch.object(sys, "argv", ["wechat-group-call", *argv]),
             mock.patch.object(self.module, "active_gpt_voice_bridge_units", return_value=[]),
@@ -209,6 +225,16 @@ class GptVoiceControlFlowTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 self.module.main()
         return started, stopped, clicks, events
+
+    def test_duplicate_names_and_aliases_abort_before_finish(self):
+        self.module.VOICE_BACKEND = "xiaozhi"
+        argv = ["expert", "--expected-chat-id", "10000000001@chatroom", "--gpt-voice"]
+        checked = ADD_MEMBERS.replace('Member"  @', 'Member" [CHECKED] @')
+        for name in ("Expert Member", "expert"):
+            extra = f'- check-box "{name}"  @(65,65 10x10)\n'
+            for dumps in ((ADD_MEMBERS + extra,), (ADD_MEMBERS, checked + extra)):
+                with self.assertRaisesRegex(SystemExit, "unambiguous member"):
+                    self.run_main(argv, dumps=dumps)
 
     def test_real_gpt_call_starts_bridge_before_dialing(self):
         started, stopped, clicks, events = self.run_main(

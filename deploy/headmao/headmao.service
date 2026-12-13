@@ -1,0 +1,28 @@
+[Unit]
+Description=Headmao desktop text worker
+After=network-online.target docker.service
+Wants=docker.service
+Conflicts=agent-wechat-proactive-observer.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /opt/headmao/headmao.py
+Restart=on-failure
+RestartSec=15s
+StateDirectory=headmao
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/lock
+Environment=WECHAT_GROUP_CALL_LOG=/dev/null
+Environment=HEADMAO_CONFIG=/etc/headmao/config.json
+MemoryMax=160M
+TasksMax=32
+TimeoutStopSec=25
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

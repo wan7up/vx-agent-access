@@ -19,6 +19,11 @@ docs/private/
 docs/versions/
 docs/166-codex-voice-runtime.md
 *.sqlite
+*.sqlite-*
+deploy/headmao/config.json
+config/headmao.json
+deploy/headmao/import-config.py
+deploy/headmao/rollback.sh
 *.sqlite3
 *.db
 *.env

@@ -2,7 +2,7 @@
 
 A Xiaozhi virtual device and Linux vx-call audio bridge. Dialing and
 incoming-call scripts can select Xiaozhi or the archived Codex backend.
-The OpenClaw text channel is independent of the voice backend.
+The standalone text worker and legacy OpenClaw channel are independent of the voice backend.
 
 `device.py` persists the virtual device identity, handles official OTA activation
 and probes the WebSocket/Opus audio session. `call_bridge.py` imports only the
@@ -62,7 +62,7 @@ it is retained for compatibility with the installed unit.
 `/opt/xiaozhi-vx-bridge/select_voice_backend.py xiaozhi` selects the new
 backend and its incoming observer; `codex` selects the old backend and starts
 its original services. It refuses to switch during an active call. Neither
-command restarts OpenClaw text. See the
+command restarts the text worker. See the
 [voice deployment guide](../../docs/voice-deployment.md) for the checklist.
 
 The bridge relays live microphone audio and server speech. After the vx call

@@ -9,50 +9,45 @@ flowchart LR
     U["个人账号与群聊"] <--> W["Linux WeChat Desktop"]
     W <--> A["thisnick/agent-wechat"]
 
-    A <-->|"REST / media API"| P["OpenClaw channel plugin"]
-    P <--> T["OpenClaw or another text Agent"]
+    A -->|"REST / media API"| P["自建文字服务 + SQLite"]
+    P <-->|"Chat Completions"| T["模型或兼容 Agent"]
+    P -->|"校验窗口与发送"| W
 
     W <-->|"PulseAudio call streams"| B["Voice Bridge"]
     B <-->|"Device WebSocket / PCM+Opus"| X["Xiaozhi Device Service"]
-    B -. "fallback" .-> G["Codex Voice Gateway"]
+    B -. "历史替代路线，非自动切换" .-> G["Codex Voice Gateway"]
     G -. "stdio JSON-RPC + WebRTC" .-> C["Codex App Server Realtime"]
 ```
 
 这三层可以分开理解和替换：
 
 1. **个人渠道层**负责保持真实账号登录，并把原本只存在于桌面客户端中的消息和通话音频暴露给本机程序。
-2. **文字 Agent 层**负责消息轮询、会话、人设、记忆、工具和文字/媒体回复。
+2. **文字层**负责消息轮询、人设、记忆、图片输入、后端调用和文字回复。
 3. **Realtime Voice 层**负责低延迟双向音频，不依赖文字 Agent 的语音识别或 TTS 链路。
 
 ## Linux vx 层
 
-参考项目是 [`thisnick/agent-wechat`](https://github.com/thisnick/agent-wechat)。它在 Linux 容器中运行 vx 桌面版，保留真实 vx 登录态，并通过无障碍树等桌面自动化能力提供 REST 和媒体 API。
+参考项目是 [`thisnick/agent-wechat` 的 0.14.0 桌面架构](https://github.com/thisnick/agent-wechat/tree/533a557a6894fefd6b5235a44221c67a53244c65)。该架构在 Linux 容器中运行 vx 桌面版，保留真实 vx 登录态，并提供 REST 和媒体 API。
 
 这里不是官方 vx 机器人 API，也不是无界面的协议实现。它仍然依赖一个真实、已登录的桌面客户端，因此需要持久卷、图形桌面、无障碍服务和版本兼容性管理。vx 群通话没有被 REST API 完整暴露，所以拨号和接听仍需使用受限的桌面控件自动化。
 
-本仓库不复制 `agent-wechat` 源码，只提供脱敏后的 Compose 参考、运行守护和围绕其 API 的辅助逻辑。
+本仓库不分发桌面客户端或上游二进制，只提供部署参考、版本相关的补丁及渠道服务。
 
 ## 文字 Agent 层
 
-当前参考实现使用 `@agent-wechat/wechat` channel 插件连接 OpenClaw：
+v2 的工作进程直接访问带认证的本机桌面 API：
 
 ```text
 WeChat Desktop
   -> agent-wechat REST/media API
-  -> local cache and guard
-  -> @agent-wechat/wechat
-  -> OpenClaw session, persona, memory and tools
+  -> allowlist + per-chat cursor + local notes
+  -> compatible model / Agent
+  -> checked desktop writer -> self-message confirmation
 ```
 
-选择 OpenClaw 是因为它已经提供 channel、长期会话、人设、记忆和工具编排，并不是系统原理要求必须使用 OpenClaw。其他 Agent 只要能够：
+不同聊天可以并行等待模型，同一聊天按顺序处理。发送、接听与拨号共享桌面锁。文字发送先按 ID 打开聊天，再检查列表选中项、标题、输入框和前台进程。发送后按目标聊天、新消息 ID、自己发出及内容摘要核对；没有回执不自动重发。
 
-- 按联系人或群聊建立稳定会话；
-- 拉取新消息并发送文字/媒体；
-- 做 allowlist、mention 和重复消息控制；
-- 管理自己的模型凭据、人设、记忆和工具权限；
-
-就可以替换文字层。缓存和主动观察属于特定部署的辅助能力，不是所有部署都必需。
-旧 mention 修复循环已停用，不是当前安装步骤。
+切换兼容后端只需更换配置，协议不同则在模型层适配。参见[接口约定](basic-deployment.md#选择文字后端)。需要 OpenClaw 原生工具和插件时，可独立选择[旧版路线](openclaw-legacy.md)。
 
 ## 语音层
 
@@ -102,7 +97,7 @@ Voice Bridge，然后才操作 vx 通话控件。小智分支不读取群文字�
 
 ## 为什么不是一键部署
 
-整条链路依赖 Linux vx、`agent-wechat`、OpenClaw 插件、PulseAudio、
+整条链路依赖 Linux vx、桌面版 `agent-wechat`、文字后端、PulseAudio、
 小智服务、账号权限和网络。只有选择旧 GPT Voice 后端时才依赖
 Codex CLI 实验接口。任一上游升级都可能改变控件、API 或音频流。
 
@@ -119,7 +114,7 @@ Codex CLI 实验接口。任一上游升级都可能改变控件、API 或音频
 ## 推荐复现顺序
 
 1. 单独部署 `agent-wechat`，确认 Linux vx 登录、消息和媒体 API。
-2. 接入 OpenClaw 或其他 Agent，先完成稳定的文字收发与会话隔离。
+2. 接入自建文字服务，先完成稳定的文字收发与会话隔离。
 3. 绑定小智设备，验证设备 WebSocket 与音频；只有选择旧 Codex 后端时才单独验证 Codex Realtime。
 4. 在 vx 通话中验证 PulseAudio 捕获和虚拟麦克风注入。
 5. 接入 Voice Bridge，先手动通话，再增加主动外呼与自动接听。

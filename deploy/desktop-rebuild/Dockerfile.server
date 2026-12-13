@@ -3,8 +3,10 @@ FROM ${BASE_IMAGE}
 
 USER root
 COPY --chown=wechat:wechat agent-server.release /opt/agent-server/agent-server
+COPY --chown=wechat:wechat entrypoint.sh /opt/desktop-session
+COPY --chown=wechat:wechat a11y-dump-wrapper.py /opt/tools/a11y-dump
 ARG SERVER_SHA256
 RUN printf '%s  %s\n' "$SERVER_SHA256" /opt/agent-server/agent-server \
     | sha256sum -c - \
-    && chmod 755 /opt/agent-server/agent-server
+    && chmod 755 /opt/agent-server/agent-server /opt/desktop-session /opt/tools/a11y-dump
 USER wechat

@@ -13,6 +13,21 @@ spec.loader.exec_module(wrapper)
 
 
 class A11yProbeTests(unittest.TestCase):
+    def test_default_budget_allows_six_second_observation(self):
+        with mock.patch.dict(wrapper.os.environ, {}, clear=True):
+            fresh = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(fresh)
+        self.assertEqual(fresh.TIMEOUT_SECONDS, 12)
+        self.assertLess(fresh.TIMEOUT_SECONDS + fresh.LOCK_TIMEOUT_SECONDS, 30)
+
+    def test_explicit_timeout_override_is_preserved(self):
+        with mock.patch.dict(wrapper.os.environ, {
+            "AGENT_WECHAT_A11Y_PROBE_TIMEOUT_SECONDS": "9",
+        }):
+            fresh = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(fresh)
+        self.assertEqual(fresh.TIMEOUT_SECONDS, 9)
+
     def test_contending_probe_waits_and_then_acquires_lock(self):
         with tempfile.TemporaryFile() as lock:
             with mock.patch.object(wrapper.fcntl, "flock", side_effect=[BlockingIOError, None]):

@@ -1,0 +1,505 @@
+diff --git a/packages/agent-server-rust/src/sessions/health_monitor.rs b/packages/agent-server-rust/src/sessions/health_monitor.rs
+index 8d65f9e..593260c 100644
+--- a/packages/agent-server-rust/src/sessions/health_monitor.rs
++++ b/packages/agent-server-rust/src/sessions/health_monitor.rs
+@@ -1,209 +1,223 @@
+ use std::sync::atomic::{AtomicBool, Ordering};
+-use std::time::Instant;
++use std::time::{Duration, Instant};
+ 
+-use crate::ia::identify_states;
+ use crate::sessions::manager::get_session;
+-use crate::tools::a11y::get_a11y_desktop;
+-use crate::tools::exec::ExecOptions;
+-use crate::tools::screenshot::capture_screenshot;
+ use crate::tools::wechat_db::find_wechat_pid;
+ 
+-/// How often to run the health scan (in seconds).
+ const SCAN_INTERVAL_SECS: u64 = 1;
++const STABLE_RESET_SECS: u64 = 60;
++const MAX_RESTART_DELAY_SECS: u64 = 30;
+ 
+-/// Kill WeChat if no IA state has been identified for this long (in seconds).
+-const UNRESPONSIVE_TIMEOUT_SECS: u64 = 60;
+-
+-/// Delay before restarting WeChat after a crash (in seconds).
+-const RESTART_DELAY_SECS: u64 = 3;
+-
+-/// If WeChat crashes this many times within RAPID_WINDOW_SECS, back off.
+-const MAX_RAPID_RESTARTS: u32 = 5;
+-const RAPID_WINDOW_SECS: u64 = 60;
+-const BACKOFF_DELAY_SECS: u64 = 30;
+-
+-/// Global flag to pause health monitoring during active execution loops.
+ static MONITORING_PAUSED: AtomicBool = AtomicBool::new(false);
+ 
+-/// Pause health monitoring (call when an execution loop starts).
+ pub fn pause_monitoring() {
+     MONITORING_PAUSED.store(true, Ordering::Relaxed);
+ }
+ 
+-/// Resume health monitoring (call when an execution loop ends).
+ pub fn resume_monitoring() {
+     MONITORING_PAUSED.store(false, Ordering::Relaxed);
+ }
+ 
+-/// Spawn WeChat process for the given session using the shared launch script.
+-fn spawn_wechat(session: &crate::ia::types::Session) {
+-    // Use DBUS_SESSION_BUS_ADDRESS from our own environment (inherited from
+-    // entrypoint.sh) rather than the DB value. The entrypoint's D-Bus session
+-    // is the one AT-SPI is connected to, so WeChat must use it for a11y to work.
+-    let result = std::process::Command::new("/opt/tools/launch-wechat")
++#[derive(Default)]
++struct RestartState {
++    attempts: u32,
++    next_attempt: Option<Duration>,
++    running_since: Option<Duration>,
++}
++
++impl RestartState {
++    fn delay(&self) -> Duration {
++        Duration::from_secs((3u64 << self.attempts.min(4)).min(MAX_RESTART_DELAY_SECS))
++    }
++
++    fn running(&mut self, now: Duration) {
++        self.next_attempt = None;
++        let since = *self.running_since.get_or_insert(now);
++        if now.saturating_sub(since) >= Duration::from_secs(STABLE_RESET_SECS) {
++            self.attempts = 0;
++        }
++    }
++
++    fn absent(&mut self, now: Duration) -> bool {
++        self.running_since = None;
++        let delay = self.delay();
++        let deadline = *self.next_attempt.get_or_insert(now + delay);
++        if now < deadline {
++            return false;
++        }
++        self.attempts = self.attempts.saturating_add(1);
++        // Keep a deadline even if spawn fails or the child exits before a scan.
++        self.next_attempt = Some(now + self.delay());
++        true
++    }
++}
++
++fn spawn_wechat(session: &crate::ia::types::Session) -> Option<tokio::process::Child> {
++    // Inherit the entrypoint's D-Bus address, not a persisted old session bus.
++    match tokio::process::Command::new("/opt/tools/launch-wechat")
+         .env("DISPLAY", &session.display)
+         .env("WECHAT_HOME", format!("/home/{}", session.linux_user))
+         .env("WECHAT_USER", &session.linux_user)
+-        .spawn();
+-
+-    match result {
+-        Ok(_) => tracing::info!("[health] Spawned WeChat for session '{}'", session.name),
+-        Err(e) => tracing::error!("[health] Failed to spawn WeChat: {}", e),
++        .spawn()
++    {
++        Ok(child) => {
++            tracing::info!("[health] Spawned WeChat for session '{}'", session.name);
++            Some(child)
++        }
++        Err(error) => {
++            tracing::error!("[health] Failed to spawn WeChat: {}; will retry", error);
++            None
++        }
+     }
+ }
+ 
+-/// Spawn the background health monitor task.
+-///
+-/// Every second, it checks the default session's WeChat process by running
+-/// a11y → identify. If WeChat has crashed, it restarts it. If no IA state
+-/// has been identified for more than 60 seconds, it kills and restarts it.
++/// Manage process lifetime only. An incomplete accessibility tree is not
++/// evidence that a live client should be killed.
+ pub fn spawn_health_monitor() {
+     tokio::spawn(async move {
+-        tracing::info!("[health] WeChat health monitor started");
+-
+-        let mut last_identified = Instant::now();
++        tracing::info!("[health] Process-only monitor started; UI failures never kill the client");
++        let epoch = Instant::now();
++        let mut restart = RestartState::default();
++        let mut child: Option<tokio::process::Child> = None;
+         let mut was_running = false;
+-        let mut restart_count: u32 = 0;
+-        let mut window_start = Instant::now();
+-        let mut waiting_restart_since: Option<Instant> = None;
+ 
+         loop {
+-            tokio::time::sleep(std::time::Duration::from_secs(SCAN_INTERVAL_SECS)).await;
++            tokio::time::sleep(Duration::from_secs(SCAN_INTERVAL_SECS)).await;
++
++            // Reap our children even during an API operation or inactive session.
++            let child_running = match child.as_mut().map(|process| process.try_wait()) {
++                Some(Ok(None)) => true,
++                Some(Ok(Some(status))) => {
++                    tracing::warn!("[health] Launched client exited: {}", status);
++                    child = None;
++                    false
++                }
++                Some(Err(error)) => {
++                    tracing::warn!("[health] Child wait failed: {}", error);
++                    // Tokio retains background reaping responsibility on drop.
++                    child = None;
++                    false
++                }
++                None => false,
++            };
+ 
+-            // Skip if monitoring is paused (an execution loop is active)
+             if MONITORING_PAUSED.load(Ordering::Relaxed) {
+-                last_identified = Instant::now();
+                 continue;
+             }
+-
+-            // Only monitor the default session
+             let session = match get_session("default") {
+-                Some(s) if s.status == "running" => s,
++                Some(session) if session.status == "running" => session,
+                 _ => {
+-                    last_identified = Instant::now();
++                    restart = RestartState::default();
++                    was_running = false;
+                     continue;
+                 }
+             };
+ 
+-            // Check if WeChat process is even running
+-            let wechat_pid = match find_wechat_pid() {
+-                Some(pid) => {
+-                    if !was_running {
+-                        tracing::info!("[health] WeChat process found (pid={})", pid);
+-                        was_running = true;
+-                        waiting_restart_since = None;
+-                    }
+-                    pid
+-                }
+-                None => {
+-                    if was_running {
+-                        tracing::warn!(
+-                            "[health] WeChat process disappeared (likely crashed), restarting"
+-                        );
+-                        was_running = false;
+-                        waiting_restart_since = Some(Instant::now());
+-                    }
+-
+-                    // Handle restart with crash loop protection
+-                    if let Some(since) = waiting_restart_since {
+-                        // Check crash loop
+-                        if window_start.elapsed().as_secs() > RAPID_WINDOW_SECS {
+-                            restart_count = 0;
+-                            window_start = Instant::now();
+-                        }
+-
+-                        let delay = if restart_count >= MAX_RAPID_RESTARTS {
+-                            if since.elapsed().as_secs() == RESTART_DELAY_SECS {
+-                                tracing::warn!(
+-                                    "[health] Crash loop detected ({} restarts in {}s), backing off to {}s",
+-                                    restart_count, RAPID_WINDOW_SECS, BACKOFF_DELAY_SECS
+-                                );
+-                            }
+-                            BACKOFF_DELAY_SECS
+-                        } else {
+-                            RESTART_DELAY_SECS
+-                        };
+-
+-                        if since.elapsed().as_secs() >= delay {
+-                            spawn_wechat(&session);
+-                            restart_count += 1;
+-                            waiting_restart_since = None;
+-                        }
+-                    }
+-
+-                    last_identified = Instant::now();
+-                    continue;
+-                }
+-            };
+-
+-            // Run a11y + identify to see if we can detect any state
+-            let exec_options = ExecOptions {
+-                session: Some(session.clone()),
+-                timeout_ms: 10_000,
+-            };
+-
+-            let a11y = match get_a11y_desktop(&exec_options).await {
+-                Ok(tree) => tree,
+-                Err(_) => {
+-                    // a11y failed — count as unresponsive, don't reset timer
+-                    check_and_kill(wechat_pid, &last_identified);
+-                    continue;
++            // A child can be alive before /proc discovery sees its open files.
++            if child_running || find_wechat_pid().is_some() {
++                if !was_running {
++                    tracing::info!("[health] Client process is running");
++                    was_running = true;
+                 }
+-            };
+-
+-            let screenshot = capture_screenshot(&exec_options)
+-                .await
+-                .unwrap_or_default();
+-            let identified = identify_states(&a11y, &screenshot);
+-
+-            if identified.main_window.is_some() {
+-                // State identified — WeChat is responsive
+-                last_identified = Instant::now();
+-            } else {
+-                // No state identified — check timeout
+-                check_and_kill(wechat_pid, &last_identified);
++                restart.running(epoch.elapsed());
++                continue;
++            }
++            if was_running {
++                tracing::warn!("[health] Client process disappeared; scheduling restart");
++                was_running = false;
++            }
++            if restart.absent(epoch.elapsed()) {
++                child = spawn_wechat(&session);
++                tracing::info!(
++                    "[health] Restart attempt {}; next failure delay {}s",
++                    restart.attempts,
++                    restart.delay().as_secs()
++                );
+             }
+         }
+     });
+ }
+ 
+-/// If time since last identified state exceeds the timeout, kill the WeChat process.
+-fn check_and_kill(wechat_pid: i64, last_identified: &Instant) {
+-    let elapsed = last_identified.elapsed();
+-    if elapsed.as_secs() >= UNRESPONSIVE_TIMEOUT_SECS {
+-        tracing::warn!(
+-            "[health] WeChat (pid={}) unresponsive for {}s, killing process",
+-            wechat_pid,
+-            elapsed.as_secs()
+-        );
+-
+-        let result = std::process::Command::new("kill")
+-            .args(["-9", &wechat_pid.to_string()])
+-            .output();
+-
+-        match result {
+-            Ok(output) if output.status.success() => {
+-                tracing::info!(
+-                    "[health] Killed WeChat pid={}, will restart automatically",
+-                    wechat_pid
+-                );
+-            }
+-            Ok(output) => {
+-                tracing::warn!(
+-                    "[health] kill returned non-zero for pid={}: {}",
+-                    wechat_pid,
+-                    String::from_utf8_lossy(&output.stderr)
+-                );
+-            }
+-            Err(e) => {
+-                tracing::error!("[health] Failed to kill WeChat pid={}: {}", wechat_pid, e);
+-            }
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn seconds(value: u64) -> Duration {
++        Duration::from_secs(value)
++    }
++
++    #[test]
++    fn absent_at_startup_is_retried() {
++        let mut state = RestartState::default();
++        assert!(!state.absent(seconds(0)));
++        assert!(!state.absent(seconds(2)));
++        assert!(state.absent(seconds(3)));
++    }
++
++    #[test]
++    fn spawn_error_or_immediate_exit_keeps_retry_deadline() {
++        let mut state = RestartState::default();
++        state.absent(seconds(0));
++        assert!(state.absent(seconds(3)));
++        assert!(!state.absent(seconds(8)));
++        assert!(state.absent(seconds(9)));
++        assert!(state.absent(seconds(21)));
++    }
++
++    #[test]
++    fn briefly_running_child_does_not_reset_failure_budget() {
++        let mut state = RestartState::default();
++        state.absent(seconds(0));
++        state.absent(seconds(3));
++        state.running(seconds(4));
++        assert!(!state.absent(seconds(5)));
++        assert!(!state.absent(seconds(10)));
++        assert!(state.absent(seconds(11)));
++        assert_eq!(state.attempts, 2);
++    }
++
++    #[test]
++    fn stable_client_resets_backoff() {
++        let mut state = RestartState::default();
++        state.absent(seconds(0));
++        state.absent(seconds(3));
++        state.running(seconds(5));
++        state.running(seconds(64));
++        assert_eq!(state.attempts, 1);
++        state.running(seconds(65));
++        assert_eq!(state.attempts, 0);
++        assert!(!state.absent(seconds(66)));
++        assert!(state.absent(seconds(69)));
++    }
++
++    #[test]
++    fn repeated_failure_has_bounded_nonzero_backoff() {
++        let mut state = RestartState::default();
++        for now in 0..1000 {
++            state.absent(seconds(now));
++            assert!(state.delay() <= seconds(30));
+         }
+-    } else {
+-        tracing::debug!(
+-            "[health] WeChat unresponsive for {}s (threshold: {}s)",
+-            elapsed.as_secs(),
+-            UNRESPONSIVE_TIMEOUT_SECS
+-        );
++        assert!(state.attempts < 40);
++        assert!(state.attempts > 5);
++    }
++
++    #[test]
++    fn paused_period_does_not_clear_pending_recovery() {
++        let mut state = RestartState::default();
++        assert!(!state.absent(seconds(0)));
++        // Pausing makes no transitions. Resume performs one attempt, not a burst.
++        assert!(state.absent(seconds(100)));
++        assert!(!state.absent(seconds(100)));
++    }
++
++    #[tokio::test]
++    async fn exited_child_is_reaped() {
++        let mut child = tokio::process::Command::new("/bin/sh")
++            .args(["-c", "exit 7"])
++            .spawn()
++            .unwrap();
++        let status = child.wait().await.unwrap();
++        assert_eq!(status.code(), Some(7));
++        assert_eq!(child.try_wait().unwrap().unwrap().code(), Some(7));
+     }
+ }
+diff --git a/packages/agent-server-rust/src/db/mod.rs b/packages/agent-server-rust/src/db/mod.rs
+index 69e5b77..c6e09c6 100644
+--- a/packages/agent-server-rust/src/db/mod.rs
++++ b/packages/agent-server-rust/src/db/mod.rs
+@@ -62,18 +62,24 @@ fn migrate_to_encrypted(path: &str, key: &str) -> Result<Connection, String> {
+     std::fs::remove_file(path).map_err(|e| format!("Failed to remove old db: {e}"))?;
+     std::fs::remove_file(format!("{path}-wal")).ok();
+     std::fs::remove_file(format!("{path}-shm")).ok();
+-    std::fs::rename(&tmp_path, path)
+-        .map_err(|e| format!("Failed to rename encrypted db: {e}"))?;
++    std::fs::rename(&tmp_path, path).map_err(|e| format!("Failed to rename encrypted db: {e}"))?;
+ 
+     tracing::info!("[DB] Migrated unencrypted database to encrypted");
+ 
+     open_encrypted(path, key)
+ }
+ 
++fn open_existing(path: &str, key: &str) -> Result<Connection, String> {
++    open_encrypted(path, key)
++        .or_else(|_| migrate_to_encrypted(path, key))
++        .map_err(|error| {
++            format!("Cannot open existing database; preserving it without replacement: {error}")
++        })
++}
++
+ /// Initialize the database: set encryption key, run migrations, set pragmas.
+ pub fn init_db() -> Result<(), String> {
+-    let db_path =
+-        std::env::var("AGENT_DB_PATH").unwrap_or_else(|_| "/data/agent.db".to_string());
++    let db_path = std::env::var("AGENT_DB_PATH").unwrap_or_else(|_| "/data/agent.db".to_string());
+ 
+     // Ensure directory exists
+     if let Some(parent) = Path::new(&db_path).parent() {
+@@ -84,30 +90,10 @@ pub fn init_db() -> Result<(), String> {
+     let db_exists = Path::new(&db_path).exists();
+ 
+     let conn = if db_exists {
+-        match open_encrypted(&db_path, key) {
+-            Ok(c) => c,
+-            Err(_) => {
+-                // Could be unencrypted legacy DB — try migration
+-                match migrate_to_encrypted(&db_path, key) {
+-                    Ok(c) => c,
+-                    Err(e) => {
+-                        // Neither encrypted nor migratable — discard and recreate
+-                        tracing::warn!(
+-                            "[DB] Cannot open or migrate existing db ({e}), removing and starting fresh"
+-                        );
+-                        std::fs::remove_file(&db_path).ok();
+-                        std::fs::remove_file(format!("{db_path}-wal")).ok();
+-                        std::fs::remove_file(format!("{db_path}-shm")).ok();
+-                        open_encrypted(&db_path, key)
+-                            .map_err(|e| format!("Failed to create fresh encrypted db: {e}"))?
+-                    }
+-                }
+-            }
+-        }
++        open_existing(&db_path, key)?
+     } else {
+         // New DB — just open encrypted
+-        open_encrypted(&db_path, key)
+-            .map_err(|e| format!("Failed to create encrypted db: {e}"))?
++        open_encrypted(&db_path, key).map_err(|e| format!("Failed to create encrypted db: {e}"))?
+     };
+ 
+     // Run migrations (refinery)
+@@ -206,4 +192,33 @@ mod tests {
+         let result = open_encrypted(path_str, "key_b");
+         assert!(result.is_err(), "Wrong key should fail");
+     }
++
++    #[test]
++    fn wrong_key_preserves_existing_data() {
++        let dir = TempDir::new().unwrap();
++        let path = dir.path().join("test.db");
++        let path_str = path.to_str().unwrap();
++        let conn = open_encrypted(path_str, "correct_key").unwrap();
++        conn.execute_batch("CREATE TABLE t (val TEXT); INSERT INTO t VALUES ('kept');")
++            .unwrap();
++        drop(conn);
++        let before = std::fs::read(&path).unwrap();
++        assert!(open_existing(path_str, "wrong_key").is_err());
++        assert_eq!(std::fs::read(&path).unwrap(), before);
++        let conn = open_encrypted(path_str, "correct_key").unwrap();
++        let value: String = conn
++            .query_row("SELECT val FROM t", [], |row| row.get(0))
++            .unwrap();
++        assert_eq!(value, "kept");
++    }
++
++    #[test]
++    fn unreadable_database_is_not_deleted() {
++        let dir = TempDir::new().unwrap();
++        let path = dir.path().join("test.db");
++        let original = b"not a sqlite database";
++        std::fs::write(&path, original).unwrap();
++        assert!(open_existing(path.to_str().unwrap(), "key").is_err());
++        assert_eq!(std::fs::read(&path).unwrap(), original);
++    }
+ }
+diff --git a/packages/agent-server-rust/src/main.rs b/packages/agent-server-rust/src/main.rs
+index 3827ace..69bc120 100644
+--- a/packages/agent-server-rust/src/main.rs
++++ b/packages/agent-server-rust/src/main.rs
+@@ -41,6 +41,10 @@ async fn main() {
+     // Initialize database
+     tracing::info!("Initializing database...");
+     db::init_db().expect("Failed to initialize database");
++    if std::env::args().any(|argument| argument == "--check-db") {
++        tracing::info!("Database compatibility check passed; desktop not started");
++        return;
++    }
+ 
+     // Initialize sessions
+     tracing::info!("Initializing sessions...");

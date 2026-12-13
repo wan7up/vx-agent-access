@@ -1,0 +1,7 @@
+--- a/compose.yaml
++++ b/compose.yaml
+@@ -22,3 +22,4 @@
+     volumes:
++      - ./a11y-chat-only:/opt/tools/a11y-dump.real:ro
+       - desktop-data:/data
+       - desktop-home:/home/wechat

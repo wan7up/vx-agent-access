@@ -1,7 +1,7 @@
 # 仓库整合与公开边界
 
 项目统一使用 **vx agent接入**，GitHub 仓库名为 `vx-agent-access`。
-当前 OpenClaw 文字链路、小智 Bridge、共享音频模块、通话控制和回归测试
+自建文字服务、旧版 OpenClaw 参考、小智 Bridge、共享音频模块、通话控制和回归测试
 在一个仓库维护；旧 Codex Voice 实现在 `archive/codex-voice/`。
 
 ## 公开内容

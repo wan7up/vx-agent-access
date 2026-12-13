@@ -4,3 +4,5 @@
 *.md text eol=lf
 *.json text eol=lf
 *.env.example text eol=lf
+# Unified diffs carry a single leading space for empty context lines.
+*.patch whitespace=-blank-at-eol

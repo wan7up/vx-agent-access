@@ -1,0 +1,23 @@
+{
+  "account": "REPLACE_ACCOUNT_ID",
+  "token": "REPLACE_DESKTOP_TOKEN",
+  "base": "https://model.example.invalid/v1",
+  "key": "REPLACE_MODEL_KEY",
+  "model": "REPLACE_MODEL_ID",
+  "name": "示例助手",
+  "persona": "你是一个友善的聊天助手。使用对方的语言回答，不确定就说明。",
+  "dm": [
+    "REPLACE_DM_ID"
+  ],
+  "groups": [
+    "REPLACE_GROUP_ID"
+  ],
+  "names": {
+    "REPLACE_DM_ID": "示例联系人",
+    "REPLACE_GROUP_ID": "示例测试群"
+  },
+  "proactive": [],
+  "friends_chat": null,
+  "friends": "",
+  "members": {}
+}

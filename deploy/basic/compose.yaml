@@ -1,7 +1,8 @@
 services:
   agent-wechat:
-    image: ${AGENT_WECHAT_IMAGE:-ghcr.io/thisnick/agent-wechat:latest}
+    image: ${AGENT_WECHAT_IMAGE:?Set a verified Linux desktop image tag or digest}
     container_name: agent-wechat
+    init: true
     security_opt:
       - seccomp=unconfined
     cap_add:

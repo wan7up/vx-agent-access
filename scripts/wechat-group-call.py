@@ -34,6 +34,13 @@ def json_mapping_from_env(name):
 
 MEMBERS = json_mapping_from_env("WECHAT_GROUP_CALL_MEMBERS_JSON")
 CHATROOMS = json_mapping_from_env("WECHAT_GROUP_CALL_CHATROOMS_JSON")
+HEADMAO_CONFIG = os.environ.get("HEADMAO_CONFIG")
+if HEADMAO_CONFIG:
+    private = json.loads(Path(HEADMAO_CONFIG).read_text())
+    MEMBERS = private["members"]
+    CHATROOMS = {k: [private["names"][k]] for k in private["groups"]}
+    AUTH_TOKEN = private["token"]
+    del private
 
 COORD_RE = re.compile(r"@\((\d+),(\d+) (\d+)x(\d+)\)")
 LOG_FILE = Path(os.environ.get("WECHAT_GROUP_CALL_LOG", "/var/log/wechat-group-call.log"))
@@ -125,12 +132,16 @@ def find_control(tree, role, name):
     return None, None
 
 
+def has_state(line, state):
+    return bool(re.search(r'"\s+\[[^\]]*\b' + state + r'\b[^\]]*\]', line))
+
+
 def find_finish(tree):
     for line in tree.splitlines():
         if 'push-button "Finish"' in line:
             point = center_from_line(line)
             if point:
-                return line, point, "[DISABLED]" in line
+                return line, point, has_state(line, "DISABLED")
     return None, None, False
 
 
@@ -206,24 +217,22 @@ def stop_gpt_voice_bridge(unit):
 
 
 def current_chat_from_tree(tree):
-    lines = tree.splitlines()
-    for marker in ("[SELECTED]", "[FOCUSED]"):
-        for line in lines:
-            if marker not in line:
-                continue
-            for chat_id, names in CHATROOMS.items():
-                for name in names:
-                    if name and name in line:
-                        return {"chatId": chat_id, "title": name}
-
-    visible = []
+    selected = re.findall(r'(?m)^\s*- list-item "([^"]*)" \[[^\]]*\bSELECTED\b[^\]]*\]', tree)
+    if len(selected) != 1:
+        return None
+    matches = []
     for chat_id, names in CHATROOMS.items():
-        if any(name and name in tree for name in names):
-            visible.append((chat_id, names[0]))
-    if len(visible) == 1:
-        chat_id, title = visible[0]
-        return {"chatId": chat_id, "title": title}
-    return None
+        for name in names:
+            if not name or not re.match(re.escape(name) + r"(?:\s|$)", selected[0]):
+                continue
+            if HEADMAO_CONFIG:
+                editors = [line for line in tree.splitlines()
+                           if line.strip().startswith(f'- text "{name}" ') and has_state(line, "EDITABLE")]
+                if len(editors) != 1 or not re.search(r'(?m)^\s*- label "' + re.escape(name) + '" ', tree):
+                    continue
+            matches.append({"chatId": chat_id, "title": name})
+            break
+    return matches[0] if len(matches) == 1 else None
 
 
 def normalize_chat_id(chat_id):
@@ -257,6 +266,15 @@ def validate_current_chat(current_chat, expected_chat_id):
         )
 
 
+def open_request(request, timeout):
+    if HEADMAO_CONFIG:
+        if not request.full_url.startswith("http://127.0.0.1:6274/api/"):
+            raise ValueError("Local desktop only")
+        request.add_unredirected_header("Authorization", "Bearer " + AUTH_TOKEN)
+        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
 def api_post_json(base_url, path, payload, timeout=30):
     url = base_url.rstrip("/") + path
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -267,7 +285,7 @@ def api_post_json(base_url, path, payload, timeout=30):
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_request(request, timeout) as response:
             response_body = response.read().decode("utf-8", errors="replace")
             return {
                 "status": response.status,
@@ -295,6 +313,9 @@ def open_expected_chat(base_url, chat_id, container, attempts=3):
         if response.get("status") != 200:
             failures.append(f"attempt {attempt}: HTTP {response.get('status')}")
             continue
+        result = json.loads(response["body"])
+        if result.get("ok") is not True or result.get("username") != chat_id:
+            raise RuntimeError("Desktop did not confirm group identity")
         time.sleep(0.5)
         tree = dump_tree(container)
         current_chat = current_chat_from_tree(tree)
@@ -314,7 +335,7 @@ def open_expected_chat(base_url, chat_id, container, attempts=3):
 
 def api_get_json(base_url, path, timeout=30):
     request = urllib.request.Request(base_url.rstrip("/") + path)
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with open_request(request, timeout) as response:
         return json.loads(response.read().decode("utf-8", errors="replace"))
 
 
@@ -349,17 +370,26 @@ def fetch_call_request(base_url, chat_id, local_id):
 def resolve_member(raw):
     raw = (raw or "").strip()
     folded = raw.casefold()
-    for display, aliases in MEMBERS.items():
-        candidates = [display, *aliases]
-        for name in candidates:
-            name_folded = name.casefold()
-            if folded == name_folded or name_folded in folded:
-                return display
-    raise ValueError(f"unknown member alias: {raw}")
+    matches = [display for display, aliases in MEMBERS.items()
+               if any(name and name.casefold() == folded for name in [display, *aliases])]
+    if len(matches) != 1:
+        raise ValueError("unknown or ambiguous member alias")
+    return matches[0]
 
 
-def member_candidates(display):
-    return [display, *MEMBERS.get(display, [])]
+def unique_member(tree, target):
+    names = {target, *MEMBERS[target]}
+    matches = []
+    for line in tree.splitlines():
+        match = re.match(r'^\s*- check-box "([^"]+)"(?:\s|$)', line)
+        if match and match[1] in names:
+            matches.append((match[1], line, center_from_line(line)))
+    if len(matches) != 1 or not matches[0][2]:
+        raise SystemExit("Expected one unambiguous member control")
+    name, line, point = matches[0]
+    if resolve_member(name) != target or has_state(line, "DISABLED"):
+        raise SystemExit("Unavailable member control")
+    return name, line, point
 
 
 def main():
@@ -382,7 +412,8 @@ def main():
         "--expected-chat-id",
         help="trusted WeChat chatroom id that must match the currently open group before dialing or sending text",
     )
-    parser.add_argument("--agent-wechat-url", default=os.environ.get("AGENT_WECHAT_URL", "http://127.0.0.1:6175"))
+    default_url = "http://127.0.0.1:6274" if HEADMAO_CONFIG else os.environ.get("AGENT_WECHAT_URL", "http://127.0.0.1:6175")
+    parser.add_argument("--agent-wechat-url", default=default_url)
     args = parser.parse_args()
 
     if not args.dry_run and not args.gpt_voice:
@@ -475,6 +506,8 @@ def main():
             raise SystemExit("a voice call window is already open")
 
         if "Add Members" in tree:
+            if not args.dry_run:
+                raise SystemExit("Refusing an existing member selection")
             result["steps"].append({"control": "Add Members", "alreadyOpen": True})
             if args.dry_run:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -495,21 +528,18 @@ def main():
             if "Add Members" not in tree:
                 raise SystemExit("Add Members window did not appear after clicking Group Call")
 
-        line = point = None
-        selected_name = None
-        for candidate in member_candidates(target):
-            line, point = find_control(tree, "check-box", candidate)
-            if point:
-                selected_name = candidate
-                break
-        if not point:
-            raise SystemExit(f"member checkbox not found: {target} ({', '.join(member_candidates(target))})")
+        selected_name, line, point = unique_member(tree, target)
         result["steps"].append({"control": selected_name or target, "point": point, "line": line.strip()})
-        if "[CHECKED]" not in line:
+        if not has_state(line, "CHECKED"):
             click(args.container, *point)
             time.sleep(1)
             tree = dump_tree(args.container)
+            if unique_member(tree, target)[0] != selected_name:
+                raise SystemExit("Member selection changed")
 
+        checked = [line for line in tree.splitlines() if '- check-box "' in line and has_state(line, "CHECKED")]
+        if len(checked) != 1 or f'check-box "{selected_name}"' not in checked[0]:
+            raise SystemExit("Expected exactly the requested member")
         finish_line, finish_point, disabled = find_finish(tree)
         if not finish_point:
             raise SystemExit("Finish button not found")
@@ -523,7 +553,7 @@ def main():
 
         time.sleep(3)
         tree = dump_tree(args.container)
-        result["started"] = 'frame "Voice Call"' in tree or "Hang Up" in tree or "started a voice call" in tree
+        result["started"] = 'frame "Voice Call"' in tree or 'push-button "Hang Up"' in tree
         if not result["started"]:
             result["startedDetection"] = "not-confirmed-after-finish"
 

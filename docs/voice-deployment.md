@@ -1,7 +1,7 @@
 # 当前小智语音链路
 
-当前源码基线为 `vx-agent-access-20261007-r5`，已有文字与语音实测；
-验证范围与风险见[兼容性与回退](compatibility-and-recovery.md)。文字使用 OpenClaw，语音使用
+v2 默认使用自建文字服务，语音独立运行。
+验证范围与风险见[兼容性与回退](compatibility-and-recovery.md)。语音使用
 一台已经绑定的小智虚拟设备；全套生产服务运行在 Linux，Mac 不参与实时链路。
 旧 Codex Voice 是停用的回退实现，见
 [Codex Voice 归档](../archive/codex-voice/README.md)，不要把它当成当前部署步骤。
@@ -51,13 +51,18 @@ vx 群/私聊来电或文字指令拨号
 5. 按 Bridge 和来电观察器 service 样例修改本机路径、用户与权限，
    确认挂断清理的 `ExecStopPost` 同步安装。
 6. 手动完成真实通话和多轮双向音频，再选择 `xiaozhi` 后端并启用来电观察器。
-   如需主动拨号，另配置群/成员映射及文字 Agent 调用通话程序的权限。
+   如需主动拨号，配置文字服务的群和成员映射，不向模型授予命令执行权限。
 7. 验证私聊来电、群来电、挂断、连续两通以及服务重启后的恢复。
 
 当前来电不能可靠识别群 ID；所有来电映射到配置的默认渠道，只有在
 专用账号和可信联系人范围内才应启用自动接听。文字白名单不等于来电白名单。
 
-小智侧语言、角色和音色在后台配置；本地 Bridge 不继承 OpenClaw
+来电监听仍沿用 `/etc/openclaw-wechat-channel.env` 这个文件名，不需要安装 OpenClaw。
+配置 `WECHAT_INCOMING_VOICE_CHAT_ID`、确认 `/etc/xiaozhi-vx-bridge.backend` 为 `xiaozhi`，
+并为监听单元安装 [零额外等待配置](../components/xiaozhi-vx-bridge/deploy/z-xiaozhi-no-opening.conf)。
+在单独的主机上按需通过 systemd drop-in 添加网络依赖，公开模板不要求特定路由服务。
+
+小智侧语言、角色和音色在后台配置；本地 Bridge 不继承文字服务的
 记忆，也不需要 GPT/Codex 登录。云服务的收费、配额和可用性以其当时规则为准。
 
 ## 部署资料与验收

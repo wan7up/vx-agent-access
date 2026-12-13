@@ -89,5 +89,12 @@ fi
 
 /usr/bin/wechat &
 python3 /opt/enter-session.py
-# The server and every docker-exec tool inherit the same user and session bus.
-exec /opt/agent-server/agent-server
+# Keep Bash as the parent so it reaps the initial desktop children.
+/opt/agent-server/agent-server &
+server_pid=$!
+stop_server() {
+  kill -TERM "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+}
+trap stop_server TERM INT
+wait "$server_pid"

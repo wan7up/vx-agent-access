@@ -1,8 +1,8 @@
 [Unit]
 Description=vx group-call to Xiaozhi voice bridge (%I)
-After=docker.service network-online.target hermes-openwrt-route.service
+After=docker.service network-online.target
 Wants=network-online.target
-Requires=docker.service hermes-openwrt-route.service
+Requires=docker.service
 StartLimitIntervalSec=120
 StartLimitBurst=5
 
